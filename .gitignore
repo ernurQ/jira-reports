@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+
+# Virtual env
+venv/
+ENV/
+.venv/
+
+# Jupyter / notebooks
+.ipynb_checkpoints
+
+# System
+.DS_Store
+Thumbs.db
+
+# Environment config
+# .env
+
+# Reports
+reports/
