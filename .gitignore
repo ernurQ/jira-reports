@@ -18,7 +18,7 @@ ENV/
 Thumbs.db
 
 # Environment config
-# .env
+.env
 
 # Reports
 reports/

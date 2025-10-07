@@ -5,7 +5,6 @@ import calendar
 import os
 from dotenv import load_dotenv
 
-# Загружаем переменные из .env
 load_dotenv()
 
 JIRA_URL = os.getenv("JIRA_URL")
@@ -50,7 +49,7 @@ def fetch_jira_issues(jql):
     params = {
         "jql": jql,
         "maxResults": 1000,
-        "fields": "summary,status,timespent"
+        "fields": "summary,status,worklog"
     }
     headers = {"Accept": "application/json"}
 
@@ -65,20 +64,65 @@ def fetch_jira_issues(jql):
     return response.json().get("issues", [])
 
 
+def author_matches_me(author: dict, me: str) -> bool:
+    """Сверяем автора по name"""
+    if not author:
+        return False
+    return author.get("name") == me
 
-def process_issues(issues):
+
+def process_work_logs(work_logs: list, me: str, start_dt: pd.Timestamp, end_dt: pd.Timestamp):
+    """
+    Фильтрует worklog'и:
+    - оставляет только мои (author == me)
+    - и только в диапазоне по дате started: [start_dt, end_dt]
+    Возвращает (есть_ли_мои_логи, сумма_часов_за_период).
+    """
+    total_seconds = 0
+    mine_found = False
+
+    for w in work_logs or []:
+        if not author_matches_me(w.get("author"), me):
+            continue
+
+        started_raw = w.get("started")
+        if not started_raw:
+            continue
+
+        ts = pd.to_datetime(started_raw, utc=True, errors="coerce")
+        if pd.isna(ts):
+            continue
+        # в naive для простого сравнения
+        ts = ts.tz_convert(None) if ts.tzinfo is not None else ts
+
+        if start_dt <= ts <= end_dt:
+            mine_found = True
+            total_seconds += int(w.get("timeSpentSeconds") or 0)
+
+    return mine_found, total_seconds / 3600.0
+
+
+def process_issues(issues, me, start_dt, end_dt):
     """Формирует DataFrame: фильтрует, сортирует, считает часы."""
     rows = []
     for issue in issues:
         status = issue["fields"]["status"]["name"]
         if status in EXCLUDE_STATUSES:  # фильтр по статусам
             continue
+        
+        work_logs = issue["fields"]["worklog"]["worklogs"]
+        is_my_work_log, hours = process_work_logs(work_logs, me, start_dt, end_dt)
+
+        key = issue.get("key")
+        if not is_my_work_log:
+            continue
+
         rows.append([
-            None,  # № п/п пока пусто
+            None,
             issue["fields"]["summary"],
             status,
             issue["key"],
-            (issue["fields"]["timespent"] or 0) / 3600
+            hours  # <- сумма моих часов за месяц
         ])
 
     df = pd.DataFrame(rows, columns=[
@@ -132,7 +176,11 @@ def main():
     jql = build_jql(year, month)
     issues = fetch_jira_issues(jql)
 
-    df = process_issues(issues)
+    start_dt = pd.Timestamp(f"{year:04d}-{month:02d}-01 00:00:00")
+    last_day = calendar.monthrange(year, month)[1]
+    end_dt = pd.Timestamp(f"{year:04d}-{month:02d}-{last_day} 23:59:59")
+
+    df = process_issues(issues, JIRA_USER, start_dt, end_dt)
     if df.empty:
         print("Нет задач после применения фильтров.")
         return
